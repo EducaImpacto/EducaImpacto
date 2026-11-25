@@ -1,17 +1,18 @@
 import React from 'react';
-import { Home, Info, ArrowRight, LogOut, UserRound } from 'lucide-react';
+import { Home, Info, ArrowRight, LogOut, UserRound, BarChart3 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 interface AppHeaderProps {
   onHome: () => void;
   onAbout: () => void;
   onStart: () => void;
+  onTeam?: () => void;
   userEmail?: string | null;
   onAuthClick: () => void;
   onSignOut: () => void;
 }
 
-export function AppHeader({ onHome, onAbout, onStart, userEmail, onAuthClick, onSignOut }: AppHeaderProps) {
+export function AppHeader({ onHome, onAbout, onStart, onTeam, userEmail, onAuthClick, onSignOut }: AppHeaderProps) {
   return (
     <header className="fixed inset-x-0 top-0 h-16 z-[60] border-b border-[#dbe9e2] bg-white">
       <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 py-2 sm:px-6 lg:px-8">
@@ -52,6 +53,9 @@ export function AppHeader({ onHome, onAbout, onStart, userEmail, onAuthClick, on
             <span className="sr-only sm:not-sr-only">Começar</span>
           </button>
 
+          {onTeam && <button type="button" onClick={onTeam} title="Painel da equipe" className="inline-flex h-10 items-center gap-2 rounded-md px-2 text-sm font-semibold text-[#052254] hover:bg-[#e5f0ea]">
+            <BarChart3 className="size-4" /><span className="sr-only md:not-sr-only">Painel da equipe</span>
+          </button>}
           {userEmail ? (
             <button
               type="button"

@@ -2,6 +2,11 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 
 export interface Database {
   public: {
+    Functions: {
+      team_permission: { Args: Record<string, never>; Returns: string | null };
+      team_registrations: { Args: { p_page?: number }; Returns: { name: string | null; email: string | null; registered_at: string }[] };
+      team_dashboard: { Args: { p_page?: number; p_project?: string }; Returns: Json };
+    };
     Tables: {
       profiles: {
         Row: {

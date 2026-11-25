@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from './components/Button';
 import { LandingPage } from './screens/LandingPage';
 import { AboutScreen } from './screens/AboutScreen';
+import { TeamScreen } from './screens/TeamScreen';
 import { DiagnosticScreen } from './screens/DiagnosticScreen';
 import { OnboardingScreen } from './screens/OnboardingScreen';
 import { MissionScreen } from './screens/MissionScreen';
@@ -34,6 +35,7 @@ import type { User } from '@supabase/supabase-js';
 
 // ─── Tipos ───────────────────────────────────────────────────────────────────
 type Screen =
+  | 'team'
   | 'payment'
   | 'start'
   | 'landing'
@@ -382,6 +384,7 @@ function getModuleXp(etapa: Etapa) {
 }
 
 const paths: Record<Screen, string> = {
+  team: '/equipe',
   landing: '/', start: '/comecar', about: '/quem-somos', diagnostic: '/diagnostico',
   onboarding: '/trilha', dashboard: '/modulos', mission: '/missao',
   'etapa-concluida': '/modulo-concluido', 'business-plan': '/plano', payment: '/pagamento',
@@ -405,6 +408,19 @@ export default function App() {
   const remoteSyncStarted = useRef(false);
   const [screen, setScreen] = useState<Screen>(initialScreen);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [team, setTeam] = useState<{ id: string; role: string | null } | null>(null);
+  const teamRole = authUser && team?.id === authUser.id ? team.role : null;
+  useEffect(() => {
+    let active = true;
+    setTeam(null);
+    if (authUser) {
+      const id = authUser.id;
+      supabase.rpc('team_permission').then(({data}) => {
+        if (active) setTeam({id, role: data === 'metrics' || data === 'review' ? data : null});
+      });
+    }
+    return () => { active = false; };
+  }, [authUser?.id]);
   const [authLoading, setAuthLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
@@ -1137,6 +1153,7 @@ export default function App() {
           onHome={handleGoHome}
           onAbout={handleOpenAbout}
           onStart={() => setScreen('start')}
+          onTeam={teamRole ? () => setScreen('team') : undefined}
           userEmail={authUser?.email ?? null}
           onAuthClick={() => {
             setAuthModalMode('signin');
@@ -1162,6 +1179,8 @@ export default function App() {
         onSignUp={handleSignUp}
       />
 
+      {screen === 'team' && (teamRole ? <TeamScreen key={authUser!.id} review={teamRole === 'review'} /> :
+        <main className="mx-auto max-w-4xl p-8"><h1>Painel da equipe</h1><p>{authUser && !team ? 'Verificando acesso...' : 'Acesso restrito à equipe autorizada.'}</p></main>)}
       {screen === 'landing' && (
         <LandingPage onStart={() => setScreen('start')} />
       )}
