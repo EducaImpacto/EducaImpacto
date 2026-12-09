@@ -171,6 +171,8 @@ export interface ImproveSuggestion {
   improved_answer: string | null;
   feedback: string;
   follow_up_questions: string[];
+  /** Só em `blocked`. O texto da recusa já vem pronto em `feedback`. */
+  category?: string | null;
   usage: ImproveUsage;
 }
 

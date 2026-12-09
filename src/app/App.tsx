@@ -264,6 +264,16 @@ const TOTAL_MISSIONS = ETAPAS.reduce((acc, e) => acc + e.missions.length, 0);
 const TRAIL_COMPLETION_BONUS_XP = 50;
 const XP_PER_LEVEL = 300;
 const STORAGE_KEY = 'educa-impacto-progress-v1';
+
+const GENERIC_REFUSAL = 'Não conseguimos gerar um plano para esta ideia. Revise suas respostas e tente de novo.';
+
+/** Recusa gravada pelo backend em `content.moderation`. O texto vem pronto de lá. */
+function getModeration(content: unknown): { message: string } | null {
+  const moderation = (content as { moderation?: { blocked?: unknown; message?: unknown } } | null)?.moderation;
+  if (moderation?.blocked !== true) return null;
+  const message = typeof moderation.message === 'string' ? moderation.message.trim() : '';
+  return { message: message || GENERIC_REFUSAL };
+}
 const APP_BUILD_MARKER = '2026-07-27-plan-history-cache-fix-2';
 
 const DEFAULT_DIAGNOSTIC_DATA: DiagnosticData = {
@@ -568,6 +578,7 @@ export default function App() {
             version: plan.version,
             title: plan.title,
             status: plan.status,
+            refused: plan.status === 'failed' && Boolean(getModeration(plan.content)),
             createdAt: plan.created_at,
           }))
         );
@@ -896,6 +907,18 @@ export default function App() {
 
   const blockedPlan = Boolean(activeBusinessPlanId && generatedBusinessPlan?.id === activeBusinessPlanId &&
     (hasUnsafePlanText(generatedBusinessPlan.content) || hasUnsafePlanText(generatedBusinessPlan.generated_from)));
+  // Recusa pela política: `failed` com `moderation.blocked`, gravado pelo backend.
+  const planModeration = generatedBusinessPlan?.id === activeBusinessPlanId && generatedBusinessPlan.status === 'failed'
+    ? getModeration(generatedBusinessPlan.content)
+    : null;
+  const refusedPlan = Boolean(activeBusinessPlanId && planModeration);
+  // Plano já existente (histórico ou recarregar a página) ainda sem resposta do banco: não mostrar
+  // o rascunho por um instante antes de saber se foi recusado.
+  const loadingExistingPlan = Boolean(
+    activeBusinessPlanId && !planGenerationStarted && !isPreparingPlan && !planGenerationError &&
+    generatedBusinessPlan?.id !== activeBusinessPlanId &&
+    planGenerationStatus !== 'failed' && planGenerationStatus !== 'timeout'
+  );
   const generatedPlanContent = !blockedPlan && activeBusinessPlanId && generatedBusinessPlan?.id === activeBusinessPlanId && generatedBusinessPlan.status === "generated"
     ? (generatedBusinessPlan.content as { generatedPlan?: GeneratedBusinessPlanContent } | null)?.generatedPlan
     : undefined;
@@ -908,12 +931,17 @@ export default function App() {
     ...mission, missionId: String(mission.missionId), moduleId: module.moduleId, moduleTitle: module.moduleTitle,
   })));
   useEffect(() => {
-    if (generatedBusinessPlan?.status !== 'generated') return;
-    setBusinessPlanHistory(rows => rows.map(row => row.id === generatedBusinessPlan.id ? {...row,status:'generated'} : row));
+    if (generatedBusinessPlan?.status === 'generated') {
+      setBusinessPlanHistory(rows => rows.map(row => row.id === generatedBusinessPlan.id ? {...row,status:'generated'} : row));
+    } else if (generatedBusinessPlan?.status === 'failed') {
+      const refused = Boolean(getModeration(generatedBusinessPlan.content));
+      setBusinessPlanHistory(rows => rows.map(row => row.id === generatedBusinessPlan.id ? {...row,status:'failed',refused} : row));
+    }
   }, [generatedBusinessPlan]);
   const openPlan = (id: string) => {
     setActiveBusinessPlanId(id);
     setPlanGenerationError(false);
+    setPlanGenerationStarted(false);
     setActionMessage('');
     setScreen('business-plan');
   };
@@ -1225,14 +1253,22 @@ export default function App() {
       )}
 
       {actionMessage && <p role="status" className="p-3 text-center">{actionMessage}</p>}
-      {blockedPlan && (screen === 'payment' || screen === 'business-plan') && (
+      {blockedPlan && !refusedPlan && (screen === 'payment' || screen === 'business-plan') && (
         <main className="mx-auto max-w-xl space-y-5 px-5 py-16">
           <h1 className="text-3xl font-bold">Plano bloqueado</h1>
           <p>{safetyMessage}</p>
           <Button onClick={handleOpenModules}>Voltar aos módulos</Button>
         </main>
       )}
-      {screen === 'payment' && !blockedPlan && <main className="mx-auto max-w-xl space-y-5 px-5 py-16">
+      {refusedPlan && (screen === 'payment' || screen === 'business-plan') && (
+        <main className="mx-auto max-w-xl space-y-5 px-5 py-16">
+          <h1 className="text-3xl font-bold">Não conseguimos gerar este plano</h1>
+          <p role="status">{planModeration?.message}</p>
+          <Button onClick={handleOpenModules}>Revisar minhas respostas</Button>
+        </main>
+      )}
+
+      {screen === 'payment' && !blockedPlan && !refusedPlan && <main className="mx-auto max-w-xl space-y-5 px-5 py-16">
         <h1 className="text-3xl font-bold">PDF do plano de negócios</h1>
         <p>Pagamento único de R$ 29,90 por versão. Após a confirmação, você pode baixar esta versão novamente.</p>
         {authUser ? <Button disabled={projectBusy || !isCompletePlan(generatedPlanContent)} onClick={checkout}>Continuar para pagamento ou baixar PDF pago</Button> : <Button onClick={() => setIsAuthModalOpen(true)}>Entrar</Button>}
@@ -1332,7 +1368,13 @@ export default function App() {
         />
       )}
 
-      {screen === 'business-plan' && !blockedPlan && (
+      {loadingExistingPlan && screen === 'business-plan' && (
+        <main className="mx-auto max-w-xl px-5 py-16">
+          <p role="status">Carregando seu plano...</p>
+        </main>
+      )}
+
+      {screen === 'business-plan' && !blockedPlan && !refusedPlan && !loadingExistingPlan && (
         <BusinessPlanScreen
           diagnosticData={activeDiagnosticData}
           answers={activeBusinessPlanId ? displayedAnswers : businessPlanAnswers}

@@ -235,6 +235,7 @@ export function MissionScreen({
             isAnswerInvalid={Boolean(validationMessage)}
             onApply={updateDraft}
             onRequireLogin={requireLogin}
+            onEditAnswer={() => document.getElementById('mission-answer')?.focus()}
           />
         </div>
 

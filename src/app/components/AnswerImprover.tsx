@@ -26,6 +26,8 @@ interface AnswerImproverProps {
   isAnswerInvalid: boolean;
   onApply: (text: string) => void;
   onRequireLogin: () => void;
+  /** Leva a pessoa de volta à caixa de resposta. */
+  onEditAnswer: () => void;
 }
 
 export function AnswerImprover({
@@ -38,6 +40,7 @@ export function AnswerImprover({
   isAnswerInvalid,
   onApply,
   onRequireLogin,
+  onEditAnswer,
 }: AnswerImproverProps) {
   const [loading, setLoading] = useState(false);
   const [suggestion, setSuggestion] = useState<ImproveSuggestion | null>(null);
@@ -146,7 +149,23 @@ export function AnswerImprover({
   return (
     <div className="space-y-3">
       <div aria-live="polite">
-        {suggestion && (
+        {suggestion?.status === 'blocked' && (
+          <section aria-label="Não podemos ajudar com esta ideia" className="rounded-lg border border-amber-300 bg-amber-50 p-5">
+            <p className="mb-1 text-sm font-bold text-amber-900">Não podemos ajudar com esta ideia</p>
+            <p className="mb-3 text-sm leading-relaxed text-amber-900">{suggestion.feedback}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSuggestion(null);
+                onEditAnswer();
+              }}
+              className="text-sm font-semibold text-amber-900 underline"
+            >
+              Editar minha resposta
+            </button>
+          </section>
+        )}
+        {suggestion && suggestion.status !== 'blocked' && (
           <section aria-label="Sugestão da IA" className="bg-[#f5faf7] border border-[#B2C9BF] rounded-lg p-5">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div className="flex items-center gap-2">

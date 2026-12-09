@@ -11,6 +11,8 @@ export interface BusinessPlanHistoryItem {
   version: number;
   title: string;
   status: string;
+  /** Recusado pela política da plataforma (não é uma falha técnica). */
+  refused?: boolean;
   createdAt: string;
 }
 
@@ -50,6 +52,8 @@ export function DashboardScreen({
     generated: 'Gerado',
     approved: 'Aprovado',
     archived: 'Arquivado',
+    processing: 'Gerando',
+    failed: 'Falhou',
   };
 
   return (
@@ -193,9 +197,10 @@ export function DashboardScreen({
                           <div className="text-xs text-gray-500">{plan.title}</div>
                         </div>
                         <span className="rounded-full bg-white px-2 py-1 text-[11px] font-bold text-[#329314]">
-                          {statusLabels[plan.status] ?? plan.status}
+                          {plan.refused ? 'Recusado' : statusLabels[plan.status] ?? plan.status}
                         </span>
                       </div>
+                      {plan.refused && <button className="mt-2 font-semibold text-[#052254] underline" onClick={() => onOpenPlan(plan.id)}>Ver motivo</button>}
                       {plan.status === 'generated' && <button className="mt-2 font-semibold text-[#052254] underline" onClick={() => onOpenPlan(plan.id)}>Abrir plano</button>}
                       <div className="mt-2 text-xs text-gray-500">
                         {new Intl.DateTimeFormat('pt-BR', {
