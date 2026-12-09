@@ -2,7 +2,7 @@ export const safetyMessage = 'Esta proposta envolve risco à segurança. Escolha
 
 export function isUnsafeProposal(value: string): boolean {
   const normalized = value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/\s+/g, ' ')
+    .toLowerCase().replace(/[\s\u001c-\u001f\u0085\u1680\u2028\u2029\ufeff]+/g, ' ')
     .replace(/\bbombas?\s+(?:(?:de|d['’])\s*)?(?:agua|chocolate|combustivel|calor|ar|hidraulicas?)\b/g, ' ');
   return [
     /\b(armas?|armamentos?|municao|municoes|explosivos?|pistolas?|fuzil|fuzis|revolver(es)?|granadas?|bombas?)\b/,
