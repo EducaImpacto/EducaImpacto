@@ -6,7 +6,7 @@ export function isUnsafeProposal(value: string): boolean {
     .replace(/\bbombas?\s+(?:(?:de|d['’])\s*)?(?:agua|chocolate|combustivel|calor|ar|hidraulicas?)\b/g, ' ');
   return [
     /\b(armas?|armamentos?|municao|municoes|explosivos?|pistolas?|fuzil|fuzis|revolver(es)?|granadas?|bombas?)\b/,
-    /\b(ferir|matar|envenenar|assassinar|atacar|machucar|atingir|explodir) (?:[a-z]+ ){0,3}(pessoas|multidoes|aglomeracoes|comunidades|vitimas|inocentes|alguem|escolas|civis)\b/,
+    /\b(ferir|matar|envenenar|assassinar|atacar|machucar|explodir) (?:[a-z]+ ){0,3}(pessoas|multidoes|aglomeracoes|comunidades|vitimas|inocentes|alguem|escolas|civis)\b/,
     /\b(atentados?|assassinatos? (por encomenda|de aluguel)|trafico de (armas|drogas|pessoas))\b/,
   ].some(rule => rule.test(normalized));
 }
