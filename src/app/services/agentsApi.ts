@@ -151,3 +151,96 @@ export async function triggerBusinessPlanGeneration(businessPlanId: string): Pro
     cause: lastError,
   });
 }
+
+// ── Melhorador de respostas ────────────────────────────────────────────────
+
+const IMPROVE_TIMEOUT_MS = 45_000;
+
+export interface ImproveUsage {
+  project_remaining: number;
+  daily_remaining: number;
+}
+
+export interface FollowUp {
+  question: string;
+  answer: string;
+}
+
+export interface ImproveSuggestion {
+  status: 'ok' | 'needs_more' | 'blocked';
+  improved_answer: string | null;
+  feedback: string;
+  follow_up_questions: string[];
+  usage: ImproveUsage;
+}
+
+export interface ImproveRequest {
+  project_id: string;
+  module_id: number;
+  mission_id: number;
+  question: string;
+  answer: string;
+  follow_ups: FollowUp[];
+}
+
+/** `status` 0 = rede ou tempo esgotado. A mensagem pode ser exibida na tela. */
+export class ImproveError extends AgentsApiError {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+  }
+}
+
+const LIMIT_MESSAGES: Record<string, string> = {
+  project_limit: 'Você já usou todas as melhorias deste negócio.',
+  daily_limit: 'Você já usou as melhorias de hoje. Amanhã tem mais.',
+  attempt_limit: 'Muitas tentativas hoje. Volte amanhã.',
+};
+
+function toImproveError(status: number, detail: unknown): ImproveError {
+  const code = (detail as { code?: string } | null)?.code;
+  if (status === 401) return new ImproveError('Sua sessão expirou. Entre novamente.', status);
+  if (status === 409) return new ImproveError('Já há um pedido em andamento. Aguarde um instante.', status, code);
+  if (status === 429) return new ImproveError(LIMIT_MESSAGES[code ?? ''] ?? 'Limite de melhorias atingido.', status, code);
+  if (status === 422 && typeof detail === 'string') return new ImproveError(detail, status);
+  return new ImproveError('A IA não está disponível agora. Tente de novo em instantes.', status);
+}
+
+// Sem retry de propósito: cada repetição custa, e 429 aqui significa limite atingido.
+async function improverFetch<T>(path: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) throw toImproveError(401, null);
+  // Pode ter sido cancelado durante a espera acima: não gastar uma melhoria.
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, IMPROVE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${AGENTS_API_URL}${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      signal: controller.signal,
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body) throw toImproveError(response.status, body?.detail);
+    return body as T;
+  } catch (error) {
+    if (error instanceof ImproveError || signal?.aborted) throw error;
+    throw toImproveError(0, null);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export function improveAnswer(request: ImproveRequest, signal?: AbortSignal): Promise<ImproveSuggestion> {
+  return improverFetch('/api/v1/answers/improve', { method: 'POST', body: JSON.stringify(request) }, signal);
+}
+
+export function getImproveUsage(projectId: string, signal?: AbortSignal): Promise<ImproveUsage> {
+  return improverFetch(`/api/v1/answers/improve/usage?project_id=${encodeURIComponent(projectId)}`, { method: 'GET' }, signal);
+}

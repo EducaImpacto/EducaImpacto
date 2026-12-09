@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ProgressBar } from '../components/ProgressBar';
-import { Sparkles, ArrowRight, ArrowLeft, Loader2, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { ArrowRight, ArrowLeft } from 'lucide-react';
+import { motion } from 'motion/react';
 import { getAnswerValidationMessage } from '../utils/answerValidation';
-import { isUnsafeProposal, safetyMessage } from '../../../supabase/functions/_shared/planSafety';
+import { AnswerImprover } from '../components/AnswerImprover';
+import { clearPendingDraft, readPendingDraft, refreshPendingDraft, savePendingDraft } from '../utils/pendingDraft';
+import { warmUpAgentsApi } from '../services/agentsApi';
 
 interface Mission {
   id: number;
@@ -26,6 +28,11 @@ interface MissionScreenProps {
   totalModuleMissions: number;
   currentModuleMissionNumber: number;
   draftKey: string;
+  moduleId: number;
+  projectId: string | null;
+  isAuthenticated: boolean;
+  isLoadingProject: boolean;
+  onRequireLogin: () => void;
   initialAnswer?: string;
   isEditing?: boolean;
   canGoBackQuestion?: boolean;
@@ -43,6 +50,11 @@ export function MissionScreen({
   totalModuleMissions,
   currentModuleMissionNumber,
   draftKey,
+  moduleId,
+  projectId,
+  isAuthenticated,
+  isLoadingProject,
+  onRequireLogin,
   initialAnswer = '',
   isEditing = false,
   canGoBackQuestion = false,
@@ -52,78 +64,56 @@ export function MissionScreen({
   onBackPage,
 }: MissionScreenProps) {
   const [answer, setAnswer] = useState(initialAnswer);
-  const [suggestionError, setSuggestionError] = useState(false);
+  // Texto de antes do login que difere do que já estava salvo: a pessoa escolhe.
+  const [recovered, setRecovered] = useState<string | null>(null);
   const updateDraft = (value: string) => {
     setAnswer(value);
     localStorage.setItem(draftKey, value);
+    if (!isAuthenticated) refreshPendingDraft(mission.id, value);
   };
-  const [loadingIA, setLoadingIA] = useState(false);
-  const [sugestaoIA, setSugestaoIA] = useState('');
-  const [mostrarSugestao, setMostrarSugestao] = useState(false);
   const validationMessage = getAnswerValidationMessage(answer);
 
   useEffect(() => {
     setAnswer(localStorage.getItem(draftKey) ?? initialAnswer);
-    setSugestaoIA('');
-    setMostrarSugestao(false);
   }, [draftKey, initialAnswer]);
+
+  // O servidor da IA hiberna: acordar antes de a pessoa precisar dele.
+  useEffect(() => {
+    void warmUpAgentsApi();
+  }, []);
+
+  const discardPending = () => {
+    clearPendingDraft(mission.id);
+    localStorage.removeItem(['educa-impacto-draft', 'guest', mission.id].join(':'));
+    setRecovered(null);
+  };
+
+  // Declarado depois do efeito acima para ter a última palavra sobre o texto.
+  const projectReady = isAuthenticated && Boolean(projectId) && !isLoadingProject;
+  useEffect(() => {
+    if (!projectReady) return;
+    const pending = readPendingDraft(mission.id);
+    if (pending === null) return;
+    const existing = (localStorage.getItem(draftKey) ?? initialAnswer).trim();
+    if (!existing || existing === pending.trim()) {
+      updateDraft(pending);
+      discardPending();
+    } else {
+      // Só apagar depois da escolha: recarregar ou voltar não pode perder o texto.
+      setRecovered(pending);
+    }
+  }, [projectReady, mission.id]);
+
+  const requireLogin = () => {
+    if (!isAuthenticated) savePendingDraft(mission.id, answer);
+    onRequireLogin();
+  };
 
   const handleNext = () => {
     if (!validationMessage) {
       localStorage.removeItem(draftKey);
       onNext(answer.trim());
-      setSugestaoIA('');
-      setMostrarSugestao(false);
     }
-  };
-
-  const handleMelhorarComIA = async () => {
-    if (validationMessage) return;
-    setLoadingIA(true);
-    setMostrarSugestao(false);
-    try {
-      const response = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 1000,
-          messages: [
-            {
-              role: 'user',
-              content: `Você é um assistente especializado em planos de negócios para empreendedores brasileiros iniciantes.\n\nO usuário está respondendo à seguinte missão:\n"${mission.question}"\n\nResposta atual do usuário:\n"${answer}"\n\nSua tarefa:\n1. Analise a resposta em 1 frase curta (o que está bom)\n2. Sugira UMA melhoria específica e prática\n3. Ofereça uma versão melhorada da resposta (máximo 3 linhas)\n\nResponda em português, de forma encorajadora e direta. Não use marcadores ou asteriscos. Use parágrafos simples.`,
-            },
-          ],
-        }),
-      });
-      if (!response.ok) throw new Error();
-      const data = await response.json();
-      const texto = data.content?.find((b: { type: string }) => b.type === 'text')?.text;
-      if (typeof texto !== 'string' || !texto.trim()) throw new Error();
-      if (isUnsafeProposal(texto)) {
-        setSuggestionError(true);
-        setSugestaoIA(safetyMessage);
-        setMostrarSugestao(true);
-        return;
-      }
-      setSuggestionError(false);
-      setSugestaoIA(texto);
-      setMostrarSugestao(true);
-    } catch {
-      setSuggestionError(true);
-      setSugestaoIA('Não foi possível conectar à IA. Verifique sua conexão e tente novamente.');
-      setMostrarSugestao(true);
-    } finally {
-      setLoadingIA(false);
-    }
-  };
-
-  const handleAplicarSugestao = () => {
-    if (suggestionError) return;
-    const linhas = sugestaoIA.split('\n').filter(Boolean);
-    const versaoMelhorada = linhas[linhas.length - 1] ?? sugestaoIA;
-    updateDraft(versaoMelhorada);
-    setMostrarSugestao(false);
   };
 
   return (
@@ -171,6 +161,7 @@ export function MissionScreen({
 
           <textarea id="mission-answer"
             value={answer}
+            disabled={isLoadingProject}
             onChange={(e) => updateDraft(e.target.value)}
             placeholder={mission.placeholder}
             rows={5}
@@ -185,38 +176,23 @@ export function MissionScreen({
             {validationMessage && answer.trim() && (
               <span className="font-medium text-red-600">{validationMessage}</span>
             )}
-
-          </div>
-        </motion.div>
-
-        <AnimatePresence>
-          {mostrarSugestao && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 8 }}
-              className="bg-[#f5faf7] border border-[#B2C9BF] rounded-lg p-5 mb-4"
-            >
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#329314] flex-shrink-0" />
-                  <span className="text-sm font-bold text-[#0A5740]">Sugestão da IA</span>
-                </div>
-                <button onClick={() => setMostrarSugestao(false)} className="text-[#7CAF70] hover:text-[#329314]">
-                  <X className="w-4 h-4" />
+            {recovered !== null && (
+              <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                <p className="mb-2">Antes de entrar você tinha escrito: “{recovered}”</p>
+                <button
+                  type="button"
+                  onClick={() => { updateDraft(recovered); discardPending(); }}
+                  className="mr-4 font-semibold underline"
+                >
+                  Usar esse texto
+                </button>
+                <button type="button" onClick={discardPending} className="font-semibold underline">
+                  Manter o atual
                 </button>
               </div>
-              <p className="text-[#0A5740] text-sm leading-relaxed whitespace-pre-line mb-4">{sugestaoIA}</p>
-              <button
-                disabled={suggestionError}
-                onClick={handleAplicarSugestao}
-                className="text-sm font-semibold text-[#0A5740] border border-[#7CAF70] hover:bg-[#e5f0ea] px-4 py-2 rounded-lg transition-colors"
-              >
-                Aplicar versão melhorada
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            )}
+          </div>
+        </motion.div>
 
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -249,23 +225,17 @@ export function MissionScreen({
             <ArrowRight className="w-5 h-5" />
           </button>
 
-          <button
-            onClick={handleMelhorarComIA}
-            disabled={Boolean(validationMessage) || loadingIA}
-            className="w-full flex items-center justify-center gap-2 border-2 border-[#B2C9BF] hover:border-[#329314] hover:bg-[#f5faf7] disabled:opacity-40 disabled:cursor-not-allowed text-[#0A5740] font-semibold py-3.5 rounded-lg transition-all duration-150 text-sm"
-          >
-            {loadingIA ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Analisando sua resposta...
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                Melhorar minha resposta com IA
-              </>
-            )}
-          </button>
+          <AnswerImprover
+            moduleId={moduleId}
+            missionId={mission.id}
+            question={mission.question}
+            answer={answer}
+            projectId={isLoadingProject ? null : projectId}
+            isAuthenticated={isAuthenticated}
+            isAnswerInvalid={Boolean(validationMessage)}
+            onApply={updateDraft}
+            onRequireLogin={requireLogin}
+          />
         </div>
 
         <p className="text-center text-xs text-gray-400 mt-5">

@@ -1272,6 +1272,15 @@ export default function App() {
           currentModuleNumber={etapaIndexSeguro + 1}
           totalModuleMissions={etapaAtual.missions.length}
           currentModuleMissionNumber={missaoIndexSeguro + 1}
+          moduleId={etapaAtual.id}
+          projectId={activeProjectId}
+          isAuthenticated={Boolean(authUser)}
+          isLoadingProject={projectBusy}
+          onRequireLogin={() => {
+            setAuthModalMode('signin');
+            setAuthMessage('Entre ou crie uma conta para usar a IA. Seu texto fica guardado.');
+            setIsAuthModalOpen(true);
+          }}
           initialAnswer={respostas[missaoAtual.id] ?? ''}
           isEditing={editingMissionId !== null}
           canGoBackQuestion={missaoIndex > 0}
