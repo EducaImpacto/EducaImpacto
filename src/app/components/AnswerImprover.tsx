@@ -249,6 +249,7 @@ export function AnswerImprover({
         type="button"
         onClick={() => void generate()}
         disabled={blocked}
+        aria-describedby="ai-notice"
         className="w-full flex items-center justify-center gap-2 border-2 border-[#B2C9BF] hover:border-[#329314] hover:bg-[#f5faf7] disabled:opacity-40 disabled:cursor-not-allowed text-[#0A5740] font-semibold py-3.5 rounded-lg transition-all duration-150 text-sm"
       >
         {loading ? (
@@ -263,6 +264,11 @@ export function AnswerImprover({
           </>
         )}
       </button>
+
+      <p id="ai-notice" className="text-center text-xs text-gray-500">
+        Para sugerir melhorias, sua resposta e as outras deste módulo são enviadas a uma IA. Evite informar dados
+        pessoais.
+      </p>
 
       {tooLong && (
         <p className="text-center text-xs text-amber-700">
