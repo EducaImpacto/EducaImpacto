@@ -314,8 +314,8 @@ export function AnswerImprover({
       </button>
 
       <p id="ai-notice" className="text-center text-xs text-gray-500">
-        Para sugerir melhorias, sua resposta e as outras deste módulo são enviadas a uma IA. Evite informar dados
-        pessoais.
+        Para sugerir melhorias, sua resposta e as outras respostas da trilha são enviadas a uma IA. Evite informar
+        dados pessoais.
       </p>
 
       {tooLong && (
