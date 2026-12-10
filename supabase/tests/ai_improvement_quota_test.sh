@@ -44,6 +44,7 @@ SQL
 sql < "$ROOT/supabase/migrations/20261118000200_business_safety.sql"
 sql < "$ROOT/supabase/migrations/20261208000100_business_safety_false_positive.sql"
 sql < "$ROOT/supabase/migrations/20261208000200_ai_improvement_quota.sql"
+sql < "$ROOT/supabase/migrations/20261210000100_ai_improvement_free_follow_up.sql"
 echo "ok - migrações aplicadas"
 
 python3 - "$CASES" > "$WORK/safety.sql" <<'PY'
@@ -167,6 +168,99 @@ end $$;
 SQL
 echo "ok - reserva, confirmação, liberação, limites e virada do dia"
 
+# Rodada grátis depois das perguntas.
+sql <<'SQL'
+insert into auth.users select ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid
+from generate_series(10, 14) n;
+
+create function pg_temp.u(n int) returns uuid language sql as
+  $$ select ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.p(n int) returns uuid language sql as
+  $$ select ('11111111-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
+create function pg_temp.res(n int, proj int, mission int, free boolean) returns jsonb language sql as
+  $$ select public.reserve_improvement(pg_temp.u(n), pg_temp.p(proj), mission, free) $$;
+create function pg_temp.ok(n int, r jsonb, grant_free boolean) returns boolean language sql as
+  $$ select public.confirm_improvement(pg_temp.u(n), (r->>'reservation_id')::uuid, grant_free) $$;
+create function pg_temp.counts(n int, proj int) returns text language sql as
+  $$ select u.day_used || '/' || p.used from public.ai_improvement_user_quota u
+     join public.ai_improvement_project_quota p on p.user_id = u.user_id
+     where u.user_id = pg_temp.u(n) and p.project_id = pg_temp.p(proj) $$;
+
+do $$
+declare r jsonb;
+begin
+  -- Paga com perguntas: a seguinte na mesma missão sai grátis, uma vez só.
+  r := pg_temp.res(10, 10, 5, false);
+  assert not (r->>'free')::boolean;
+  assert pg_temp.ok(10, r, true);
+  assert pg_temp.counts(10, 10) = '1/1', pg_temp.counts(10, 10);
+  r := pg_temp.res(10, 10, 5, true);
+  assert (r->>'free')::boolean, 'crédito não foi usado';
+  -- A grátis não gera outro crédito, mesmo pedindo.
+  assert pg_temp.ok(10, r, true);
+  assert pg_temp.counts(10, 10) = '1/1', 'grátis contou: ' || pg_temp.counts(10, 10);
+  r := pg_temp.res(10, 10, 5, true);
+  assert not (r->>'free')::boolean, 'crédito usado duas vezes';
+  assert pg_temp.ok(10, r, false);
+  assert pg_temp.counts(10, 10) = '2/2';
+
+  -- Sem pedir crédito, a paga sem perguntas não deixa crédito.
+  r := pg_temp.res(10, 10, 5, false);
+  assert pg_temp.ok(10, r, false);
+  assert not (pg_temp.res(10, 10, 5, true)->>'free')::boolean;
+end $$;
+
+do $$
+declare r jsonb;
+begin
+  -- Outra missão e outro negócio são cobrados.
+  assert pg_temp.ok(11, pg_temp.res(11, 11, 1, false), true);
+  r := pg_temp.res(11, 11, 2, true);
+  assert not (r->>'free')::boolean, 'outra missão saiu grátis';
+  perform public.release_improvement(pg_temp.u(11), (r->>'reservation_id')::uuid);
+  r := pg_temp.res(11, 12, 1, true);
+  assert not (r->>'free')::boolean, 'outro negócio saiu grátis';
+  perform public.release_improvement(pg_temp.u(11), (r->>'reservation_id')::uuid);
+
+  -- Falha (liberação) mantém o crédito.
+  r := pg_temp.res(11, 11, 1, true);
+  assert (r->>'free')::boolean;
+  perform public.release_improvement(pg_temp.u(11), (r->>'reservation_id')::uuid);
+  r := pg_temp.res(11, 11, 1, true);
+  assert (r->>'free')::boolean, 'liberação gastou o crédito';
+  perform public.release_improvement(pg_temp.u(11), (r->>'reservation_id')::uuid);
+
+  -- Crédito vencido é cobrado.
+  update public.ai_improvement_user_quota set free_until = clock_timestamp() - interval '1 second'
+  where user_id = pg_temp.u(11);
+  r := pg_temp.res(11, 11, 1, true);
+  assert not (r->>'free')::boolean, 'crédito vencido saiu grátis';
+  perform public.release_improvement(pg_temp.u(11), (r->>'reservation_id')::uuid);
+
+  -- Missão nula nunca gera nem usa crédito.
+  assert pg_temp.ok(11, pg_temp.res(11, 11, null, false), true);
+  assert not (pg_temp.res(11, 11, null, true)->>'free')::boolean;
+end $$;
+
+do $$
+declare r jsonb;
+begin
+  -- A 8ª melhoria do negócio com perguntas ainda permite a rodada grátis.
+  for i in 1..7 loop
+    assert pg_temp.ok(12, pg_temp.res(12, 13, 1, false), false);
+  end loop;
+  assert pg_temp.ok(12, pg_temp.res(12, 13, 1, false), true);
+  assert pg_temp.res(12, 13, 2, false)->>'code' = 'project_limit';
+  r := pg_temp.res(12, 13, 1, true);
+  assert (r->>'free')::boolean, 'esgotado bloqueou a grátis: ' || r::text;
+  assert pg_temp.ok(12, r, false);
+  assert pg_temp.counts(12, 13) = '8/8';
+  -- A grátis conta como tentativa.
+  assert (public.ai_improvement_usage(pg_temp.u(12), pg_temp.p(13))->>'attempts_remaining')::int = 51, 'tentativas';
+end $$;
+SQL
+echo "ok - rodada grátis: uma vez, mesma missão, vence, não encadeia e sobrevive à falha"
+
 # O navegador (anon e authenticated) não lê, não altera e não executa nada.
 for role in anon authenticated; do
   for statement in \
@@ -176,7 +270,9 @@ for role in anon authenticated; do
     "select public.ai_improvement_usage(null, null)" \
     "select public.reserve_improvement(null, null)" \
     "select public.confirm_improvement(null, null)" \
-    "select public.release_improvement(null, null)"; do
+    "select public.release_improvement(null, null)" \
+    "select public.reserve_improvement(null, null, 1, true)" \
+    "select public.confirm_improvement(null, null, true)"; do
     if out="$(sql -c "set role $role" -c "$statement" 2>&1)" || [[ "$out" != *"permission denied"* ]]; then
       echo "FALHOU - $role conseguiu: $statement ($out)"
       exit 1
@@ -240,5 +336,15 @@ P=22222222-0000-0000-0000-000000000008
 R="$(sql -c "select public.reserve_improvement('$U', '$P')->>'reservation_id'")"
 race "select public.confirm_improvement('$U', '$R');"
 expect "$(sql -c "select day_used from public.ai_improvement_user_quota where user_id = '$U'")" 1 "30 confirmações do mesmo pedido somam"
+
+# Corrida pelo mesmo crédito: as conexões terminam uma após a outra e só a primeira sai grátis.
+U=00000000-0000-0000-0000-000000000013
+P=22222222-0000-0000-0000-000000000013
+sql -c "select public.confirm_improvement('$U', (public.reserve_improvement('$U', '$P', 3, false)->>'reservation_id')::uuid, true)" >/dev/null
+race "select public.confirm_improvement('$U', (public.reserve_improvement('$U', '$P', 3, true)->>'reservation_id')::uuid, false);"
+DELIVERED="$(count '^t$')"
+# 1 paga antes da corrida + (entregas - 1 grátis).
+expect "$(sql -c "select day_used from public.ai_improvement_user_quota where user_id = '$U'")" "$DELIVERED" "$DELIVERED entregas na corrida, só uma grátis"
+expect "$(sql -c "select coalesce(free_until::text, 'sem-credito') from public.ai_improvement_user_quota where user_id = '$U'")" "sem-credito" "crédito gasto"
 
 echo "TUDO PASSOU"

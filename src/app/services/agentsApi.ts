@@ -174,6 +174,10 @@ export interface ImproveSuggestion {
   /** Só em `blocked`. O texto da recusa já vem pronto em `feedback`. */
   category?: string | null;
   usage: ImproveUsage;
+  /** Responder às perguntas desta sugestão gera a próxima sem descontar do saldo. */
+  free_follow_up?: boolean;
+  /** Esta sugestão usou a rodada grátis. */
+  free?: boolean;
 }
 
 export interface ImproveRequest {

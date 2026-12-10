@@ -13,6 +13,8 @@ import {
 export const MAX_IMPROVE_CHARS = 1500;
 const MAX_FOLLOW_UP_CHARS = 500;
 const MAX_FOLLOW_UPS = 4;
+// O crédito grátis vale 30 min no banco; a tela desiste um pouco antes.
+const FREE_CREDIT_MS = 29 * 60 * 1000;
 
 interface AnswerImproverProps {
   moduleId: number;
@@ -51,6 +53,8 @@ export function AnswerImprover({
   // Informações já enviadas que ainda não estão no texto: seguem no próximo pedido.
   const [informed, setInformed] = useState<FollowUp[]>([]);
   const [applied, setApplied] = useState<{ before: string; after: string } | null>(null);
+  // Até quando a rodada grátis vale (0 = sem crédito).
+  const [freeUntil, setFreeUntil] = useState(0);
   const request = useRef<AbortController | null>(null);
 
   // Sair da pergunta cancela o pedido: a resposta não pode cair em outra missão.
@@ -63,6 +67,7 @@ export function AnswerImprover({
     setApplied(null);
     setReplies([]);
     setInformed([]);
+    setFreeUntil(0);
     setLoading(false);
     const controller = new AbortController();
     if (projectId && isAuthenticated) {
@@ -79,10 +84,13 @@ export function AnswerImprover({
   const exhausted = usage !== null && (usage.project_remaining <= 0 || usage.daily_remaining <= 0);
   const tooLong = answer.trim().length > MAX_IMPROVE_CHARS;
   const preparing = isAuthenticated && !projectId;
-  const blocked = loading || isAnswerInvalid || tooLong || exhausted || preparing;
+  const busy = loading || isAnswerInvalid || tooLong || preparing;
+  const blocked = busy || exhausted;
+  // A versão com as respostas às perguntas sai grátis: o saldo esgotado não a impede.
+  const freeFollowUp = suggestion?.free_follow_up === true && Date.now() < freeUntil;
 
-  const generate = async (newFollowUps: FollowUp[] = []) => {
-    if (blocked) return;
+  const generate = async (newFollowUps: FollowUp[] = [], free = false) => {
+    if (free ? busy : blocked) return;
     if (!isAuthenticated || !projectId) {
       onRequireLogin();
       return;
@@ -111,11 +119,16 @@ export function AnswerImprover({
       setUsage(result.usage);
       setReplies([]);
       setInformed(result.status === 'blocked' ? [] : followUps);
+      // Crédito novo vem de uma sugestão paga; num pedido grátis é o mesmo crédito, com o mesmo prazo.
+      setFreeUntil((current) =>
+        !result.free_follow_up ? 0 : free && current > Date.now() ? current : Date.now() + FREE_CREDIT_MS
+      );
     } catch (failure) {
       if (controller.signal.aborted) return;
       setError(failure instanceof ImproveError ? failure.message : 'Não foi possível gerar a sugestão.');
       if (failure instanceof ImproveError) {
         if (failure.status === 401) onRequireLogin();
+        if (failure.code === 'project_limit' || failure.code === 'daily_limit') setFreeUntil(0);
         if (failure.code === 'project_limit') setUsage((u) => u && { ...u, project_remaining: 0 });
         if (failure.code === 'daily_limit') setUsage((u) => u && { ...u, daily_remaining: 0 });
       }
@@ -128,6 +141,8 @@ export function AnswerImprover({
     .map((text, index) => ({ question: text, answer: (replies[index] ?? '').trim() }))
     .filter((item) => item.answer);
   const changedSinceRequest = answer !== sentAnswer;
+  const hasQuestions = (suggestion?.follow_up_questions.length ?? 0) > 0;
+  const complete = suggestion?.status === 'ok' && !!suggestion.improved_answer && !hasQuestions;
 
   const apply = () => {
     if (!suggestion?.improved_answer) return;
@@ -183,6 +198,11 @@ export function AnswerImprover({
             </div>
 
             <p className="text-sm text-[#50635b] mb-3">{suggestion.feedback}</p>
+            {complete && answer !== suggestion.improved_answer && (
+              <p className="mb-3 text-sm font-semibold text-[#0A5740]">
+                Sua resposta está completa. Aplique a versão melhorada para usá-la.
+              </p>
+            )}
 
             {suggestion.improved_answer && (
               <>
@@ -201,7 +221,11 @@ export function AnswerImprover({
                     <button
                       type="button"
                       onClick={apply}
-                      className="text-sm font-semibold text-[#0A5740] border border-[#7CAF70] hover:bg-[#e5f0ea] px-4 py-2 rounded-lg transition-colors"
+                      className={
+                        complete
+                          ? 'text-sm font-semibold text-white bg-[#0A5740] hover:bg-[#084431] px-4 py-2 rounded-lg transition-colors'
+                          : 'text-sm font-semibold text-[#0A5740] border border-[#7CAF70] hover:bg-[#e5f0ea] px-4 py-2 rounded-lg transition-colors'
+                      }
                     >
                       {changedSinceRequest ? 'Substituir meu texto' : 'Aplicar versão melhorada'}
                     </button>
@@ -215,9 +239,14 @@ export function AnswerImprover({
                 className="space-y-3 border-t border-[#d8e7df] pt-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (followUps.length) void generate(followUps);
+                  if (followUps.length) void generate(followUps, freeFollowUp);
                 }}
               >
+                <p className="text-sm text-[#50635b]">
+                  {suggestion.improved_answer
+                    ? 'Opcional: responda para deixar a resposta ainda mais completa. Você também pode aplicar a versão acima.'
+                    : 'Responda para a IA conseguir melhorar sua resposta.'}
+                </p>
                 {informed.length > 0 && (
                   <p className="text-xs text-[#50635b]">
                     Já vão junto: {informed.map((item) => item.answer).join('; ')}
@@ -244,10 +273,10 @@ export function AnswerImprover({
                 ))}
                 <button
                   type="submit"
-                  disabled={blocked || followUps.length === 0}
+                  disabled={(freeFollowUp ? busy : blocked) || followUps.length === 0}
                   className="text-sm font-semibold text-white bg-[#0A5740] hover:bg-[#084431] disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 rounded-lg"
                 >
-                  Gerar com essas informações
+                  {freeFollowUp ? 'Gerar versão final (grátis)' : 'Gerar com essas informações'}
                 </button>
               </form>
             )}
@@ -302,6 +331,9 @@ export function AnswerImprover({
               : 'Você já usou as melhorias de hoje. Amanhã tem mais.'
             : `Restam ${usage.project_remaining} melhorias neste negócio e ${usage.daily_remaining} hoje.`}
         </p>
+      )}
+      {suggestion?.free && (
+        <p className="text-center text-xs text-gray-500">Esta versão não descontou do seu saldo.</p>
       )}
     </div>
   );
